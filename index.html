@@ -4715,7 +4715,7 @@
         // =========================================================
         // 🏷️ เวอร์ชันโปรแกรม — เปลี่ยนทุกครั้งที่แก้แล้วขึ้นเว็บ (MAJOR.MINOR.PATCH: แก้บั๊ก/ปรับเล็ก = PATCH +1 · ฟีเจอร์ใหม่ = MINOR +1)
         // =========================================================
-        const APP_VERSION = '1.50.2';
+        const APP_VERSION = '1.50.3';
         function appVersionLabel() { return 'v' + APP_VERSION; }
         function appFillVersionLabels() {
             document.querySelectorAll('.app-version-label').forEach(el => { el.textContent = appVersionLabel(); });
@@ -20939,7 +20939,7 @@
                 const where = { col: c.col, pos: c.pos };
                 const vars = wcSigVariants(cv, ...box);
                 const r = wcRank(vars, 'hero');
-                return Object.assign(where, { box, id: r.top && r.top.id, aw: r.top && r.top.aw, margin: r.margin, top: r.list.slice(0, 8), sig: vars[Math.floor(vars.length / 2)] });
+                return Object.assign(where, { box, id: r.top && r.top.id, aw: !!(r.top && (r.top.aw || heroHasAwImg(r.top.id))), margin: r.margin, top: r.list.slice(0, 8), sig: vars[Math.floor(vars.length / 2)] });
             });
             const [px, py] = P(WC_PET.x, R.pet);
             const pbox = [px, py, WC_PET.w * kx, WC_PET.h * ky];
@@ -21119,6 +21119,11 @@
         return n;
     }
     function wcNameNorm(s) { return String(s || '').toLowerCase().replace(/[^a-z0-9฀-๿]/g, ''); }
+    /** 🌟 ฮีโร่นี้มีร่าง AW (มีรูป img2) ไหม — สแกนได้ตัวที่มี AW = ถือเป็น AW เลย (ทุกคนตื่นหมดแล้ว) */
+    function heroHasAwImg(id) {
+        const h = (heroesDB || []).find(y => String(y.id) === String(id));
+        return !!(h && h.img2 && (typeof DRIVE_IMG_PREFIX === 'undefined' || h.img2 !== DRIVE_IMG_PREFIX));
+    }
     function wcNameClose(a, b) {
         a = wcNameNorm(a); b = wcNameNorm(b); if (!a || !b) return false;
         if (a === b || (a.length >= 4 && (a.includes(b) || b.includes(a)))) return true;
@@ -21565,7 +21570,7 @@
         const slots = cols.filter(c => c.hero).map(c => {
             const box = [c.x, c.pos === 'B' ? bTop : fTop, T, T];
             const r = wcRank(wcSigVariants(...csStretch(cv, ...box)), 'hero');
-            return { id: r.top && r.top.id, aw: !!(r.top && r.top.aw), margin: r.margin, col: c.i, pos: c.pos, top: r.list.slice(0, 8) };
+            return { id: r.top && r.top.id, aw: !!(r.top && (r.top.aw || heroHasAwImg(r.top.id))), margin: r.margin, col: c.i, pos: c.pos, top: r.list.slice(0, 8) };
         });
         const pbox = [X + CS_U.petX * s, bTop, CS_U.pet * s, CS_U.pet * s];
         const ps = wcStats(g, pbox[0] + pbox[2] * 0.15, pbox[1] + pbox[3] * 0.15, pbox[2] * 0.7, pbox[3] * 0.6);
@@ -42949,15 +42954,20 @@
         wuRv.items = wcBattles.map(b => {
             const key = wuBattleKey(b), p = prev.get(key), ri = riOf(b), isDef = ri === 1;
             // ซ้ำ = คนเดียวกัน + ตัวละครตรง ≥ 2 · ไม้กันบ้านต้องศัตรูคนเดียวกันด้วย (โดนตีด้วยทีมรับเดิมได้หลายไม้)
-            const H = hid(b), dup = seenKey.has(key) || seenB.some(o => riOf(o) === ri && wcNameClose(o.rows[ri].name, b.rows[ri].name) && hid(o).filter(x => H.includes(x)).length >= 2 && (!isDef || wcNameClose(o.rows[0].name, b.rows[0].name)));
+            //    อ่านตัวละครผิดได้ → บอกว่าซ้ำกับไม้ไหน + กด "บันทึกด้วย" ได้ (force)
+            const H = hid(b), force = !!(p && p.force);
+            const oi = seenKey.has(key) ? seenB.findIndex(o => wuBattleKey(o) === key) : seenB.findIndex(o => riOf(o) === ri && wcNameClose(o.rows[ri].name, b.rows[ri].name) && hid(o).filter(x => H.includes(x)).length >= 2 && (!isDef || wcNameClose(o.rows[0].name, b.rows[0].name)));
+            const dupOf = oi >= 0 ? { n: oi + 1, same: hid(seenB[oi]).filter(x => H.includes(x)).length, exact: seenKey.has(key), heroes: (seenB[oi].rows[ri].slots || []).filter(s => s && s.id).map(s => ({ id: String(s.id), aw: !!s.aw || heroHasAwImg(s.id) })) } : null;
+            const dup = !!dupOf && (dupOf.exact || !force);
             seenKey.add(key); seenB.push(b);
             const mem = wuMemberOfName(gid, wuRowName(b.rows[ri]));
-            const heroes = (b.rows[ri].slots || []).filter(s => s && s.id).map(s => ({ id: String(s.id), aw: !!s.aw }));
+            const heroes = (b.rows[ri].slots || []).filter(s => s && s.id).map(s => ({ id: String(s.id), aw: !!s.aw || heroHasAwImg(s.id) }));
             let teams = wuTeamsForHeroes(mem, heroes.map(x => x.id));
             if (isDef) teams = teams.slice().sort((a, c) => (c.teamType === 'Defense') - (a.teamType === 'Defense'));
             const teamId = p && p.teamTouched ? p.teamId : (teams[0] ? String(teams[0].id) : '');
-            const isSaved = isDef ? savedDef.has(key) : saved.has(key);
-            return { b, key, ri, isDef, mem, heroes, teams, teamId, teamTouched: !!(p && p.teamTouched), saved: isSaved, dup, inc: dup ? false : (p && p.mem === mem && (p.mem || p.touched)) ? p.inc : (heroes.length > 0 && !isSaved), touched: !!(p && p.mem === mem && p.touched), defense: dup };   // เพิ่งจับคู่ชื่อได้ = ติ๊กให้ใหม่
+            const fkey = key.replace(/^v2\|/, 'v2f|');
+            const isSaved = isDef ? savedDef.has(key) : (saved.has(key) || saved.has(fkey));
+            return { b, key, fkey, ri, isDef, mem, heroes, teams, teamId, teamTouched: !!(p && p.teamTouched), saved: isSaved, dup, dupOf, force: force && !!dupOf && !dupOf.exact, inc: dup ? false : (p && p.mem === mem && (p.mem || p.touched)) ? p.inc : (heroes.length > 0 && !isSaved), touched: !!(p && p.mem === mem && p.touched), defense: !!dupOf && dupOf.exact };   // เพิ่งจับคู่ชื่อได้ = ติ๊กให้ใหม่
         });
     }
     function wuRvItemRings(it) {
@@ -43001,7 +43011,9 @@
                 ${it.teams.map(t => `<option value="${wuEsc(t.id)}" ${String(t.id) === it.teamId ? 'selected' : ''}>${wuEsc(t.name || 'ทีม')}${t.teamType === 'Defense' ? ' (รับ)' : ''}</option>`).join('')}
                 <option value="" ${!it.teamId ? 'selected' : ''}>— ไม่อิงทีม (ไม่นับแหวน) —</option></select>`;
             const status = !it.mem ? (it.saved ? '<span class="text-[10px] px-1.5 py-0.5 rounded bg-indigo-900/50 text-indigo-200">✓ บันทึกแล้ว (รอชื่อ)</span>' : '') + '<span class="text-[10px] px-1.5 py-0.5 rounded bg-gray-800 text-gray-400">🕓 ยังไม่รู้ว่าเป็นใคร — บันทึกไว้ก่อนได้ ลูกกิลเลือกชื่อในเกมทีหลัง ระบบผูกให้เอง</span>'
-                : it.dup ? '<span class="text-[10px] px-1.5 py-0.5 rounded bg-gray-800 text-gray-400">🔁 ไม้ซ้ำกับไม้ก่อนหน้า — ไม่บันทึก</span>'
+                : it.dup ? `<span class="inline-flex flex-wrap items-center gap-1.5 text-[10px] px-1.5 py-0.5 rounded bg-gray-800 text-gray-400">🔁 ${it.dupOf && it.dupOf.exact ? `ไม้เดียวกับไม้ #${it.dupOf.n} — ไม่บันทึก` : `ซ้ำกับไม้ #${it.dupOf ? it.dupOf.n : '?'} (ตัวละครตรง ${it.dupOf ? it.dupOf.same : '?'} ตัว)`}
+                    ${it.dupOf && !it.dupOf.exact ? `<span class="inline-flex gap-0.5 align-middle">${typeof wuHeroThumbs === 'function' ? wuHeroThumbs(it.dupOf.heroes, 22) : ''}</span><button onclick="wuRvForce(${i}, true)" class="px-2 py-0.5 rounded bg-indigo-600 hover:bg-indigo-500 text-white font-black">คนละไม้ — บันทึกด้วย</button>` : ''}</span>`
+                : it.force ? `<span class="text-[10px] px-1.5 py-0.5 rounded bg-indigo-900/50 text-indigo-200">✋ บันทึกแม้คล้ายไม้ #${it.dupOf.n} <button onclick="wuRvForce(${i}, false)" class="underline ml-1">ยกเลิก</button></span>`
                 : it.saved ? '<span class="text-[10px] px-1.5 py-0.5 rounded bg-indigo-900/50 text-indigo-200">✓ บันทึกแล้ว</span>' : '';
             const ringBadge = !it.mem || !it.teamId ? (it.mem && !it.teamId && !it.teams.length ? '<span class="text-[10px] px-1.5 py-0.5 rounded bg-amber-900/40 text-amber-300">ไม่พบทีม 3v3 ที่ตัวละครตรง — นับแค่ตัวละคร</span>' : '')
                 : !rg.needs.length ? '<span class="text-[10px] px-1.5 py-0.5 rounded bg-gray-800 text-gray-400">💍 ทีมนี้ไม่ได้ติ๊กแหวน</span>'
@@ -43043,7 +43055,8 @@
             </div>
         </div>`);
     }
-    function wuRvToggle(i, on) { const it = wuRv.items[i]; if (it) { it.inc = !!on; it.touched = true; } wuRvRender(); }
+    function wuRvForce(i, on) { const it = wuRv.items[i]; if (!it) return; it.force = !!on; it.inc = !!on; it.touched = true; wuRvBuild(); wuRvRender(); }
+    function wuRvToggle(i, on) { const it = wuRv.items[i]; if (it && it.dupOf && !it.dupOf.exact && !!on !== !!it.force) return wuRvForce(i, on); if (it) { it.inc = !!on; it.touched = true; } wuRvRender(); }
     function wuRvSetTeam(i, v) { const it = wuRv.items[i]; if (it) { it.teamId = String(v || ''); it.teamTouched = true; } wuRvRender(); }
     async function wuRvSetName(name, memberId) {
         const gid = String(guildsDB[wuRv.gi].id);
@@ -43090,7 +43103,7 @@
         if (!list.length) return alert('ยังไม่ได้เลือกไม้ — ติ๊กไม้ที่จะบันทึก');
         const items = list.map(it => {
             const rg = wuRvItemRings(it), b = it.b;
-            return { battle_key: it.key, member_id: it.mem ? String(it.mem.id) : '', member_name: it.mem ? (it.mem.name || '') : '', game_name: wuRowName(b.rows[it.ri]), heroes: it.heroes, enemy_heroes: (b.rows[1 - it.ri].slots || []).filter(s => s && s.id).map(s => ({ id: String(s.id), aw: !!s.aw })), rings: rg.needs, ring_miss: rg.miss, team_id: it.teamId,
+            return { battle_key: it.force ? it.fkey : it.key, member_id: it.mem ? String(it.mem.id) : '', member_name: it.mem ? (it.mem.name || '') : '', game_name: wuRowName(b.rows[it.ri]), heroes: it.heroes, enemy_heroes: (b.rows[1 - it.ri].slots || []).filter(s => s && s.id).map(s => ({ id: String(s.id), aw: !!s.aw || heroHasAwImg(s.id) })), rings: rg.needs, ring_miss: rg.miss, team_id: it.teamId,
                 castle: b.rows[1].castle || b.rows[0].castle || '', result: b.winner === it.ri ? 'win' : (b.winner == null ? '' : 'lose'), enemy: wuRowName(b.rows[1 - it.ri]) };
         });
         // ⚔️ ไม้โจมตี → บันทึกวอ (รายการตี) · 🛡️ ไม้กันบ้าน → สถิติกันบ้าน (แยกชีต ไม่นับเป็นไม้ที่ตี/จ่ายไม้)
