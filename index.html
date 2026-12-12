@@ -4715,7 +4715,7 @@
         // =========================================================
         // 🏷️ เวอร์ชันโปรแกรม — เปลี่ยนทุกครั้งที่แก้แล้วขึ้นเว็บ (MAJOR.MINOR.PATCH: แก้บั๊ก/ปรับเล็ก = PATCH +1 · ฟีเจอร์ใหม่ = MINOR +1)
         // =========================================================
-        const APP_VERSION = '1.50.3';
+        const APP_VERSION = '1.51.0';
         function appVersionLabel() { return 'v' + APP_VERSION; }
         function appFillVersionLabels() {
             document.querySelectorAll('.app-version-label').forEach(el => { el.textContent = appVersionLabel(); });
@@ -8930,6 +8930,7 @@
                             id: String(id),
                             pos: old.pos !== undefined ? old.pos : slotIdx,
                             star: old.star || 6,
+                            awakened: heroHasAwImg(id),   // ✨ ตัวที่มีร่าง AW = เป็น AW เลย (ทุกคนตื่นหมดแล้ว · ปลดเองได้)
                             stats: old.stats || {},
                             activeStats: old.activeStats || ['atk', 'def', 'hp', 'spd'],
                             ring: old.ring || null,
@@ -8998,6 +8999,7 @@
 
                 save3v3Teams();
                 render3v3Editor();
+                if (editContext.type === 'hero' && typeof render3v3TeamsList === 'function') render3v3TeamsList();   // รูปย่อในลิสต์ซ้าย = รูป AW ทันที
                 closeSelector();
                 return;
             }
@@ -9007,7 +9009,7 @@
                 const team = teams3v3DB[current3v3TeamIdx];
                 if (team && team.enemyTeams && team.enemyTeams[editContext.enemyTeamIdx]) {
                     const targetTeam = team.enemyTeams[editContext.enemyTeamIdx];
-                    if (id) targetTeam.slots[editContext.p] = { id: String(id) };
+                    if (id) targetTeam.slots[editContext.p] = Object.assign({ id: String(id) }, heroHasAwImg(id) ? { awakened: true } : {});
                     else targetTeam.slots[editContext.p] = null;
                     
                     save3v3Teams();
@@ -20949,6 +20951,7 @@
                 if (withMatch) { const vars = wcSigVariants(cv, ...pbox); const r = wcRank(vars, 'pet'); pet = { box: pbox, id: r.top && r.top.id, margin: r.margin, top: r.list.slice(0, 8), sig: vars[Math.floor(vars.length / 2)] }; }
                 else pet = { box: pbox };
             }
+            if (withMatch) wcUniqSlots(slots);   // 🚫 ทีมเดียวกันไม่มีตัวซ้ำ
             rows.push({ slots, pet, formation, layout: cols.map(c => c.pos) });   // layout = แถวหลัง/หน้า ของแต่ละคอลัมน์ (ไว้วาดให้เหมือนในเกม)
         }
         return { ok: true, rows };
@@ -21123,6 +21126,26 @@
     function heroHasAwImg(id) {
         const h = (heroesDB || []).find(y => String(y.id) === String(id));
         return !!(h && h.img2 && (typeof DRIVE_IMG_PREFIX === 'undefined' || h.img2 !== DRIVE_IMG_PREFIX));
+    }
+    /** 🚫 ทีมเดียวกันลงฮีโร่ซ้ำไม่ได้ — สแกนได้ตัวซ้ำ: ช่องที่ภาพตรงกว่าได้ไป · ช่องอื่นเลื่อนไปตัวถัดไปที่ใกล้สุดและยังไม่ถูกใช้ (ช่องที่เลือกเองไม่แตะ) */
+    function wcUniqSlots(slots) {
+        const live = (slots || []).filter(s => s && s.id);
+        const dOf = (s, id) => { const x = (s.top || []).find(t => String(t.id) === String(id)); return x && x.d != null ? x.d : Infinity; };
+        for (let guard = 0; guard < 6; guard++) {
+            const by = new Map(); live.forEach(s => { const k = String(s.id); (by.get(k) || by.set(k, []).get(k)).push(s); });
+            const dups = [...by.values()].filter(g => g.length > 1); if (!dups.length) return slots;
+            dups.forEach(g => {
+                const keep = g.find(s => s.fixed) || g.slice().sort((a, b) => dOf(a, a.id) - dOf(b, b.id))[0];
+                g.filter(s => s !== keep && !s.fixed).forEach(s => {
+                    const used = new Set(live.filter(o => o !== s).map(o => String(o.id)));
+                    const nx = (s.top || []).find(t => t && t.id && !used.has(String(t.id)));
+                    if (nx) { s.id = nx.id; s.aw = !!nx.aw || heroHasAwImg(nx.id); } else s.id = '';
+                    s.margin = 0;   // ไม่แน่ใจ → ขึ้นกรอบเตือนให้ตรวจ
+                });
+            });
+            for (let i = live.length - 1; i >= 0; i--) if (!live[i].id) live.splice(i, 1);
+        }
+        return slots;
     }
     function wcNameClose(a, b) {
         a = wcNameNorm(a); b = wcNameNorm(b); if (!a || !b) return false;
@@ -21416,6 +21439,10 @@
         const b = wcBattles[wcPick.bi], row = b.rows[wcPick.ri];
         const slot = wcPick.kind === 'pet' ? row.pet : row.slots[wcPick.si];
         if (!slot) return wcClosePick();
+        if (wcPick.kind !== 'pet') {   // 🚫 ตัวนี้อยู่ช่องอื่นในทีมเดียวกันแล้ว → สลับช่องกัน (ไม่ให้มีตัวซ้ำ)
+            const other = row.slots.find(o => o && o !== slot && o.id && String(o.id) === String(id));
+            if (other) { other.id = slot.id || ''; other.aw = !!slot.aw; other.margin = 0; other.fixed = false; if (typeof showToast === 'function') showToast('🔁 ตัวนี้อยู่อีกช่องในทีมนี้ — สลับช่องให้แล้ว ตรวจช่องนั้นอีกที', 'info'); }
+        }
         slot.id = id; slot.aw = !!aw; slot.margin = 99; slot.fixed = true;
         wcFlashBi = wcPick.bi;
         // 🧠 จำภาพนี้ไว้เป็นรูปอ้างอิงของฮีโร่/เพ็ทตัวนี้
@@ -21576,6 +21603,7 @@
         const ps = wcStats(g, pbox[0] + pbox[2] * 0.15, pbox[1] + pbox[3] * 0.15, pbox[2] * 0.7, pbox[3] * 0.6);
         let pet = null;
         if (score(ps) > 45) { const r = wcRank(wcSigVariants(...csStretch(cv, ...pbox)), 'pet'); pet = { id: r.top && r.top.id, margin: r.margin, top: r.list.slice(0, 8) }; }
+        wcUniqSlots(slots);   // 🚫 ทีมเดียวกันไม่มีตัวซ้ำ
         return { slots, pet, layout: cols.map(c => c.hero ? c.pos : '') };
     }
     /** ตัวหนังสือเข้มกว่าพื้นการ์ด (พื้นเทา/ขาวก็ได้) → ขาวดำ */
@@ -21754,7 +21782,10 @@
     function csSetSlot(heroId, aw) {
         const t = csPick && (csData.castles[csPick.castle] || []).find(x => x.id === csPick.id); if (!t) { csPick = null; return csRender(); }
         if (csPick.i === 'pet') { t.pet = heroId ? Object.assign({}, t.pet, { id: String(heroId), margin: 99 }) : null; t.petFixed = true; }
-        else { const sl = t.slots[csPick.i]; if (sl) { sl.id = String(heroId); sl.aw = !!aw; sl.margin = 99; sl.fixed = true; } }
+        else { const sl = t.slots[csPick.i]; if (sl) {
+            const other = t.slots.find(o => o && o !== sl && o.id && String(o.id) === String(heroId));   // 🚫 ตัวซ้ำในทีม → สลับช่องกัน
+            if (other) { other.id = sl.id || ''; other.aw = !!sl.aw; other.margin = 0; other.fixed = false; if (typeof showToast === 'function') showToast('🔁 ตัวนี้อยู่อีกช่องในทีมนี้ — สลับช่องให้แล้ว ตรวจช่องนั้นอีกที', 'info'); }
+            sl.id = String(heroId); sl.aw = !!aw; sl.margin = 99; sl.fixed = true; } }
         const next = csPick.i === 'pet' ? -1 : t.slots.findIndex(s => s && !s.id);   // ทีมที่เพิ่มเอง → เลือกช่องถัดไปต่อเลย
         const castle = csPick.castle; csPick = null; csSave();
         if (next >= 0) csOpenPick(castle, t.id, next);
@@ -21765,10 +21796,12 @@
         const t = (csData.castles[csPick.castle] || []).find(x => x.id === csPick.id); if (!t) return '';
         const isPet = csPick.i === 'pet', sl = isPet ? (t.pet || {}) : t.slots[csPick.i]; if (!sl) return '';
         const HD = (isPet ? petsDB : heroesDB) || [];
-        const near = (sl.top || []).map(x => ({ h: HD.find(y => String(y.id) === String(x.id)), aw: x.aw })).filter(x => x.h);
-        const hasAw = h => !isPet && h.img2 && (typeof DRIVE_IMG_PREFIX === 'undefined' || h.img2 !== DRIVE_IMG_PREFIX);
-        const all = []; HD.forEach(h => { all.push({ h, aw: false }); if (hasAw(h)) all.push({ h, aw: true }); });
-        const card = x => { const cur = sl.id && String(sl.id) === String(x.h.id) && !!sl.aw === !!x.aw; return `<button type="button" data-n="${E(String(x.h.name || '').toLowerCase())}" onclick="csSetSlot(${E(JSON.stringify(String(x.h.id)))}, ${x.aw ? 'true' : 'false'})" class="flex flex-col items-center gap-0.5 p-1 rounded-lg hover:bg-white/10 w-16 ${cur ? 'bg-amber-500/15 ring-1 ring-amber-400' : ''}"><img src="${x.aw ? x.h.img2 : x.h.img}" loading="lazy" class="w-12 h-12 rounded-md object-cover border ${x.aw ? 'border-purple-500' : 'border-gray-600'}"><span class="text-[9px] text-gray-300 truncate w-full text-center">${E(x.h.name)}${x.aw ? ' ✨' : ''}</span></button>`; };
+        // ✨ ตัวที่มีร่าง AW = แสดงแค่ร่าง AW (ทุกคนตื่นหมดแล้ว) · เรียงตามระดับ → ชื่อ เหมือนทุกหน้า
+        const hasAw = h => !isPet && heroHasAwImg(h.id);
+        const nearSeen = new Set();
+        const near = (sl.top || []).map(x => ({ h: HD.find(y => String(y.id) === String(x.id)) })).filter(x => x.h && !nearSeen.has(String(x.h.id)) && nearSeen.add(String(x.h.id))).map(x => ({ h: x.h, aw: hasAw(x.h) }));
+        const all = (isPet ? HD : heroesSortedByRarity(HD)).map(h => ({ h, aw: hasAw(h) }));
+        const card = x => { const cur = sl.id && String(sl.id) === String(x.h.id); return `<button type="button" data-n="${E(String(x.h.name || '').toLowerCase())}" onclick="csSetSlot(${E(JSON.stringify(String(x.h.id)))}, ${x.aw ? 'true' : 'false'})" class="flex flex-col items-center gap-0.5 p-1 rounded-lg hover:bg-white/10 w-16 ${cur ? 'bg-amber-500/15 ring-1 ring-amber-400' : ''}"><img src="${x.aw ? x.h.img2 : x.h.img}" loading="lazy" class="w-12 h-12 rounded-md object-cover border ${x.aw ? 'border-purple-500' : 'border-gray-600'}"><span class="text-[9px] text-gray-300 truncate w-full text-center">${E(x.h.name)}${x.aw ? ' ✨' : ''}</span></button>`; };
         return `<div class="fixed inset-0 z-[600] flex items-center justify-center bg-black/70 p-3" onclick="if(event.target===this){csPick=null;csRender()}">
             <div class="bg-[#161b22] border border-gray-700 rounded-2xl w-full max-w-2xl max-h-[85vh] flex flex-col">
                 <div class="flex gap-2 p-3 border-b border-gray-800"><input id="cs-pick-q" oninput="csFilterPick(this.value)" placeholder="${isPet ? 'ค้นหาชื่อสัตว์เลี้ยง' : 'ค้นหาชื่อตัวละคร'}" class="flex-1 bg-[#0d1117] border border-gray-700 rounded-lg px-3 py-2 text-sm text-white"><button onclick="csPick=null;csRender()" class="px-3 text-gray-400">✕</button></div>
@@ -22035,10 +22068,13 @@
             const slot = row && (wcPick.kind === 'pet' ? row.pet : row.slots[wcPick.si]);
             const isPet = wcPick.kind === 'pet';
             const src = isPet ? petsDB : heroesDB;
+            const seenTop = new Set();
             const tops = (slot && slot.top || []).map(t => {
                 const it = src.find(x => String(x.id) === String(t.id)); if (!it) return '';
-                const img = !isPet && t.aw && it.img2 ? it.img2 : it.img;
-                return `<button onclick="wcSetSlot('${ccEsc(t.id)}',${!!t.aw})" class="flex flex-col items-center gap-1 w-16"><img src="${img}" class="w-14 h-14 rounded-lg border border-gray-700 object-cover"><span class="text-[9px] text-gray-300 truncate w-full text-center">${ccEsc(it.name)}${t.aw ? ' ✨' : ''}</span></button>`;
+                const aw = !isPet && (t.aw || heroHasAwImg(t.id));   // ✨ มีร่าง AW = แสดงเป็น AW
+                if (seenTop.has(String(t.id))) return ''; seenTop.add(String(t.id));
+                const img = aw && it.img2 ? it.img2 : it.img;
+                return `<button onclick="wcSetSlot('${ccEsc(t.id)}',${aw})" class="flex flex-col items-center gap-1 w-16"><img src="${img}" class="w-14 h-14 rounded-lg border ${aw ? 'border-purple-500' : 'border-gray-700'} object-cover"><span class="text-[9px] text-gray-300 truncate w-full text-center">${ccEsc(it.name)}${aw ? ' ✨' : ''}</span></button>`;
             }).join('');
             pickHTML = `<div class="fixed inset-0 z-[570] bg-black/70 flex items-center justify-center p-3" onclick="if(event.target===this)wcClosePick()">
                 <div class="bg-[#161b22] border border-gray-700 rounded-2xl w-full max-w-xl max-h-[85vh] flex flex-col">
@@ -22049,9 +22085,10 @@
                         ${slot && slot.box ? '' : ''}
                         <div class="text-[10px] text-gray-500 font-bold mb-1.5">ใกล้เคียงที่สุด</div><div class="flex flex-wrap gap-2 mb-3">${tops || '<span class="text-xs text-gray-600">—</span>'}</div>
                         <div class="text-[10px] text-gray-500 font-bold mb-1.5">ทั้งหมด ${isPet ? '' : '(✨ = ร่างปลุกพลัง)'}</div>
-                        <div id="wc-pick-all" class="flex flex-wrap gap-2">${src.map(it => {
-                            const one = (aw) => `<button data-n="${ccEsc((it.name || '').toLowerCase())}" onclick="wcSetSlot('${ccEsc(it.id)}',${aw})" class="flex flex-col items-center gap-1 w-16"><img src="${aw ? it.img2 : it.img}" loading="lazy" class="w-14 h-14 rounded-lg border border-gray-700 object-cover"><span class="text-[9px] text-gray-300 truncate w-full text-center">${ccEsc(it.name)}${aw ? ' ✨' : ''}</span></button>`;
-                            return one(false) + (!isPet && it.img2 && it.img2 !== DRIVE_IMG_PREFIX ? one(true) : '');
+                        <div id="wc-pick-all" class="flex flex-wrap gap-2">${(isPet ? src : heroesSortedByRarity(src)).map(it => {
+                            // ✨ ตัวที่มีร่าง AW = แสดงแค่ร่าง AW (ทุกคนตื่นหมดแล้ว) · เรียงตามระดับ → ชื่อ เหมือนทุกหน้า
+                            const aw = !isPet && heroHasAwImg(it.id);
+                            return `<button data-n="${ccEsc((it.name || '').toLowerCase())}" onclick="wcSetSlot('${ccEsc(it.id)}',${aw})" class="flex flex-col items-center gap-1 w-16"><img src="${aw ? it.img2 : it.img}" loading="lazy" class="w-14 h-14 rounded-lg border ${aw ? 'border-purple-500' : 'border-gray-700'} object-cover"><span class="text-[9px] text-gray-300 truncate w-full text-center">${ccEsc(it.name)}${aw ? ' ✨' : ''}</span></button>`;
                         }).join('')}</div>
                         <div class="text-[10px] text-gray-500 mt-3">💡 เลือกแล้วระบบจะจำภาพช่องนี้ไว้ — ครั้งหน้าเจอหน้าตาแบบนี้ (เช่น ร่าง C2 / สกิน) จะรู้เอง</div>
                     </div></div></div>`;
